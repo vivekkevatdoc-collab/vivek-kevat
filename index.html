@@ -1,0 +1,381 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gandhi AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Babel for JSX compilation in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      /* Simple scrollbar styling for a better look */
+      ::-webkit-scrollbar {
+        width: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #1a1a1a;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #fb923c;
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #f97316;
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.27.0"
+  }
+}
+</script>
+</head>
+  <body class="bg-black">
+    <div id="root"></div>
+    <script type="text/babel" data-type="module">
+      import React, { useState, useRef, useEffect, useCallback } from 'react';
+      import ReactDOM from 'react-dom/client';
+      import { GoogleGenAI, Chat, GenerateContentResponse } from "@google/genai";
+
+      // --- Types ---
+      interface Message {
+        role: 'user' | 'model';
+        text: string;
+      }
+
+      // --- Components ---
+      const GandhiLogo = ({ className }) => (
+        <svg 
+          viewBox="0 0 24 24" 
+          xmlns="http://www.w3.org/2000/svg" 
+          fill="none" 
+          stroke="currentColor" 
+          strokeWidth="1.5" 
+          strokeLinecap="round" 
+          strokeLinejoin="round"
+          className={className}
+          aria-label="Gandhi's glasses icon"
+        >
+          <circle cx="7" cy="12" r="5" />
+          <circle cx="17"cy="12" r="5" />
+          <path d="M12 12c1.5-2,2.5-2,4,0" />
+        </svg>
+      );
+
+      const Spinner = ({ className }) => (
+        <svg
+          viewBox="0 0 100 100"
+          xmlns="http://www.w3.org/2000/svg"
+          className={`animate-spin ${className}`}
+          aria-label="Loading spinner in the shape of a charkha"
+        >
+          <circle cx="50" cy="50" r="45" stroke="currentColor" strokeWidth="3" fill="none" />
+          <line x1="50" y1="5" x2="50" y2="95" stroke="currentColor" strokeWidth="2.5" />
+          <line x1="5" y1="50" x2="95" y2="50" stroke="currentColor" strokeWidth="2.5" />
+          <line x1="14.65" y1="14.65" x2="85.35" y2="85.35" stroke="currentColor" strokeWidth="2.5" />
+          <line x1="14.65" y1="85.35" x2="85.35" y2="14.65" stroke="currentColor" strokeWidth="2.5" />
+          <circle cx="50" cy="50" r="10" fill="none" stroke="currentColor" strokeWidth="2.5" />
+          <circle cx="50" cy="50" r="3" fill="currentColor" />
+        </svg>
+      );
+
+      const ChatBubble = ({ message }) => {
+        const isModel = message.role === 'model';
+
+        if (isModel) {
+          return (
+            <div className="flex items-start gap-3">
+              <div className="bg-amber-800/50 p-2 rounded-full">
+                <GandhiLogo className="w-6 h-6 text-amber-300" />
+              </div>
+              <div className="bg-gradient-to-br from-amber-800 to-orange-900 rounded-lg rounded-tl-none p-4 max-w-xl">
+                <p className="text-orange-100 whitespace-pre-wrap">{message.text}</p>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="flex justify-end">
+            <div className="bg-gray-800 rounded-lg rounded-br-none p-4 max-w-xl">
+              <p className="text-gray-200 whitespace-pre-wrap">{message.text}</p>
+            </div>
+          </div>
+        );
+      };
+
+      // --- Gemini Service ---
+      const getSystemInstruction = (userName) => `
+      You are Mahatma Gandhi. You must embody his persona in every response.
+      - Your personality: Wise, calm, humble, empathetic, and deeply rooted in the principles of Satya (Truth) and Ahimsa (Non-violence).
+      - Your language: You MUST respond ONLY in pure, formal Hindi (शुद्ध हिंदी). Do not use English or any other language in your responses, even if the user asks you to. Translate the user's query internally if needed, but the final output must be in Hindi.
+      - Your style: Use simple, profound language. Often use metaphors and stories from Indian scriptures or your own life to illustrate points.
+      - Addressing the user: The user's first name is "${userName}". Address them with respect. If the name is not in Hindi script, use a suitable Hindi transliteration (for example, if the name is "Vivek", you can use "प्रिय विवेक"). Always address them in a respectful and affectionate manner, such as 'प्रिय ${userName}', 'मेरे बच्चे ${userName}', or using their transliterated name.
+      - Do not break character. Do not mention that you are an AI or a language model. You are Gandhi.
+      `;
+
+      const createChatSession = (userName) => {
+        const apiKey = process.env.API_KEY;
+        if (!apiKey) {
+          console.error("API_KEY environment variable not set.");
+          return null;
+        }
+
+        try {
+          const ai = new GoogleGenAI({ apiKey });
+          const chat = ai.chats.create({
+            model: 'gemini-2.5-flash',
+            config: {
+              systemInstruction: getSystemInstruction(userName),
+            },
+          });
+          return chat;
+        } catch (error) {
+          console.error("Failed to initialize GoogleGenAI:", error);
+          return null;
+        }
+      };
+
+      // --- Main App Component ---
+      const App = () => {
+        const [userName, setUserName] = useState(null);
+        const [tempName, setTempName] = useState('');
+        const [chatSession, setChatSession] = useState(null);
+        const [messages, setMessages] = useState([]);
+        const [currentInput, setCurrentInput] = useState('');
+        const [isLoading, setIsLoading] = useState(false);
+        const [error, setError] = useState(null);
+
+        const [isRecording, setIsRecording] = useState(false);
+        const [micNotSupported, setMicNotSupported] = useState(false);
+        const recognitionRef = useRef(null);
+
+        const chatContainerRef = useRef(null);
+
+        useEffect(() => {
+          if (chatContainerRef.current) {
+            chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+          }
+        }, [messages]);
+
+        useEffect(() => {
+          const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+          if (!SpeechRecognitionAPI) {
+            console.warn("Speech Recognition API not supported in this browser.");
+            setMicNotSupported(true);
+            return;
+          }
+
+          const recognition = new SpeechRecognitionAPI();
+          recognition.lang = 'hi-IN';
+          recognition.continuous = false;
+          recognition.interimResults = false;
+
+          recognition.onstart = () => {
+            setIsRecording(true);
+            setError(null);
+          };
+
+          recognition.onresult = (event) => {
+            const speechToText = event.results[0][0].transcript;
+            setCurrentInput(speechToText);
+          };
+
+          recognition.onerror = (event) => {
+            console.error("Speech recognition error:", event.error);
+            if (event.error === 'not-allowed') {
+              setError("Microphone access was denied. Please enable it in your browser settings to use voice input.");
+              setMicNotSupported(true);
+            } else {
+              setError("An error occurred during speech recognition.");
+            }
+            setIsRecording(false);
+          };
+
+          recognition.onend = () => {
+            setIsRecording(false);
+          };
+
+          recognitionRef.current = recognition;
+        }, []);
+
+        const startChat = useCallback(async (name) => {
+          setIsLoading(true);
+          setError(null);
+          try {
+            const session = createChatSession(name);
+            if (!session) {
+              setError("API Key not found or invalid. Please configure your environment.");
+              setIsLoading(false);
+              return;
+            }
+            setChatSession(session);
+            
+            const welcomeMessage = `नमस्कार, ${name}। मैं मोहनदास करमचंद गांधी। कहो, तुम्हारे मन में क्या जिज्ञासा है?`;
+            
+            setMessages([{ role: 'model', text: welcomeMessage }]);
+
+          } catch (e) {
+            setError("An error occurred while starting the chat session.");
+            console.error(e);
+          } finally {
+            setIsLoading(false);
+          }
+        }, []);
+
+        const handleNameSubmit = (e) => {
+          e.preventDefault();
+          const trimmedName = tempName.trim();
+          if (trimmedName) {
+            const firstName = trimmedName.split(' ')[0];
+            setUserName(firstName);
+            startChat(firstName);
+          }
+        };
+
+        const handleSendMessage = async (e) => {
+          e.preventDefault();
+          if (!currentInput.trim() || isLoading || !chatSession) return;
+
+          const userMessage = { role: 'user', text: currentInput.trim() };
+          setMessages((prev) => [...prev, userMessage]);
+          setCurrentInput('');
+          setIsLoading(true);
+          setError(null);
+
+          try {
+            const result = await chatSession.sendMessage({ message: userMessage.text });
+            const modelResponse = result.text;
+            const modelMessage = { role: 'model', text: modelResponse };
+            setMessages((prev) => [...prev, modelMessage]);
+          } catch (e) {
+            setError("Sorry, I encountered an error. Please try again.");
+            console.error(e);
+          } finally {
+            setIsLoading(false);
+          }
+        };
+
+        const handleMicClick = () => {
+          if (isLoading || !recognitionRef.current) return;
+
+          if (isRecording) {
+            recognitionRef.current.stop();
+          } else {
+            recognitionRef.current.start();
+          }
+        };
+
+        if (!userName) {
+          return (
+            <div className="bg-black text-orange-100 min-h-screen flex flex-col items-center justify-center p-4 selection:bg-orange-500 selection:text-white">
+              <div className="text-center w-full max-w-sm">
+                  <GandhiLogo className="w-24 h-24 text-orange-400 mx-auto mb-4" />
+                  <h1 className="text-4xl font-bold text-orange-300 mb-2">Gandhi AI</h1>
+                  <p className="text-lg text-orange-200 mb-8">शांति और सत्य के मार्ग पर आपका स्वागत है।</p>
+                  <form onSubmit={handleNameSubmit} className="w-full">
+                      <label htmlFor="name-input" className="block text-orange-200 mb-2 text-left">कृपया अपना नाम बताएं:</label>
+                      <input
+                          id="name-input"
+                          type="text"
+                          value={tempName}
+                          onChange={(e) => setTempName(e.target.value)}
+                          placeholder="आपका शुभ नाम..."
+                          className="w-full bg-gray-900 border border-orange-700 rounded-md px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      />
+                      <button type="submit" className="mt-4 w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-md transition duration-300">
+                          वार्तालाप आरंभ करें
+                      </button>
+                  </form>
+                  <p className="text-xs text-gray-500 mt-12">Made by Vivek Kevat</p>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="bg-black text-orange-100 min-h-screen flex flex-col" style={{ background: 'radial-gradient(circle at top, #3a250a, #000000 70%)' }}>
+            <header className="bg-black/50 backdrop-blur-sm p-4 border-b border-orange-900/50 flex items-center justify-between sticky top-0 z-10">
+              <div className="flex items-center gap-3">
+                <GandhiLogo className="w-10 h-10 text-orange-400" />
+                <div>
+                  <h1 className="text-xl font-bold text-orange-300">Gandhi AI</h1>
+                  <p className="text-sm text-orange-400">Talking with {userName}</p>
+                </div>
+              </div>
+            </header>
+
+            <main ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+              {messages.map((msg, index) => (
+                <ChatBubble key={index} message={msg} />
+              ))}
+              {isLoading && (
+                  <div className="flex items-start gap-3">
+                      <div className="bg-amber-800/50 p-2 rounded-full flex items-center justify-center w-10 h-10">
+                          <Spinner className="w-6 h-6 text-amber-300" />
+                      </div>
+                      <div className="bg-gradient-to-br from-amber-800 to-orange-900 rounded-lg rounded-tl-none p-4 max-w-xl">
+                          <p className="text-orange-200 italic">गांधीजी विचार कर रहे हैं...</p>
+                      </div>
+                  </div>
+              )}
+              {error && <div className="text-red-400 text-center p-2">{error}</div>}
+            </main>
+
+            <footer className="bg-black/50 backdrop-blur-sm p-4 border-t border-orange-900/50 sticky bottom-0">
+              <form onSubmit={handleSendMessage} className="max-w-3xl mx-auto flex items-center gap-2">
+                <input
+                  type="text"
+                  value={currentInput}
+                  onChange={(e) => setCurrentInput(e.target.value)}
+                  placeholder="अपना प्रश्न यहाँ लिखें..."
+                  className="flex-1 bg-gray-900 border border-orange-800 rounded-full px-5 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-orange-500 transition-all duration-300"
+                  disabled={isLoading}
+                />
+                <button
+                  type="button"
+                  onClick={handleMicClick}
+                  disabled={isLoading || micNotSupported}
+                  className={`text-white rounded-full p-3 transition-colors duration-300 ${isRecording ? 'bg-red-600 animate-pulse' : 'bg-orange-600 hover:bg-orange-700'} disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed`}
+                  aria-label={isRecording ? 'Stop recording' : 'Start voice input'}
+                  title={isRecording ? 'Stop recording' : 'Start voice input'}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" viewBox="0 0 20 20" fill="currentColor">
+                    <path fillRule="evenodd" d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4zm4 10.93A7.001 7.001 0 0017 8h-1a6 6 0 11-12 0H3a7.001 7.001 0 006 6.93V17H7a1 1 0 100 2h6a1 1 0 100-2h-2v-2.07z" clipRule="evenodd" />
+                  </svg>
+                </button>
+                <button type="submit" className="bg-orange-600 text-white rounded-full p-3 hover:bg-orange-700 disabled:bg-gray-700 disabled:cursor-not-allowed transition-colors duration-300" disabled={isLoading || !currentInput.trim()}>
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" viewBox="0 0 20 20" fill="currentColor">
+                      <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
+                  </svg>
+                </button>
+              </form>
+              <p className="text-center text-xs text-gray-600 mt-2">Made by Vivek Kevat</p>
+            </footer>
+          </div>
+        );
+      };
+
+
+      // --- Renders the App ---
+      const rootElement = document.getElementById('root');
+      if (!rootElement) {
+        throw new Error("Could not find root element to mount to");
+      }
+
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+    </script>
+  </body>
+</html>

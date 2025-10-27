@@ -1,0 +1,7 @@
+{
+  "name": "Gandhi AI",
+  "description": "An interactive chat application where users can converse with an AI persona of Mahatma Gandhi, who responds in pure Hindi with wisdom and guidance.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
